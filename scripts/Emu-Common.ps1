@@ -65,14 +65,11 @@ function Set-EmuLogQueue($Queue) { $script:LogQueue = $Queue }
 function Initialize-EmuFolders {
   foreach ($d in @($script:RomRoot,$script:BackupDir,$script:IgnoreDir,$script:DropDir,$script:StageRoot,$script:LogDir)) { if (-not (Test-Path $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null } }
   foreach ($s in $script:Systems) { $p = Join-Path $script:RomRoot $s; if (-not (Test-Path $p)) { New-Item -ItemType Directory -Path $p -Force | Out-Null } }
-  # ES-DE flatten.txt: lists every game found in per-game subfolders directly in the system list (no folders to click into).
-  $flat = Join-Path (Join-Path $script:RomRoot 'dreamcast') 'flatten.txt'
-  if (-not (Test-Path -LiteralPath $flat)) { Set-Content -LiteralPath $flat -Value 'ES-DE flatten marker: shows games from per-game subfolders as one flat list.' -Encoding ASCII }
 }
 
 function Get-SevenZip {
   $pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
-  foreach ($p in @((Join-Path $env:ProgramFiles '7-Zip\7z.exe'), (Join-Path ([string]$pf86) '7-Zip\7z.exe'), (Join-Path $script:EmuRoot 'Tools\7-Zip\7z.exe'))) { if ($p -and (Test-Path $p)) { return $p } }
+  foreach ($base in @([string]$env:ProgramFiles, [string]$pf86, (Join-Path $script:EmuRoot 'Tools'))) { if (-not $base) { continue }; $p = Join-Path $base '7-Zip\7z.exe'; if (Test-Path -LiteralPath $p) { return $p } }
   $c = Get-Command 7z.exe -ErrorAction SilentlyContinue; if ($c) { return $c.Source }
   return $null
 }
@@ -85,9 +82,9 @@ function Get-NameHint([string]$Text) {
     @('playstation ?2|\bps2\b','ps2'), @('playstation portable|\bpsp\b','psp'), @('playstation|\bpsx\b|\bps1\b|\bpsone\b','psx'),
     @('saturn','saturn'), @('sega ?cd|mega ?cd|\bsegacd\b','segacd'), @('32x','sega32x'), @('genesis|mega ?drive|megadrive','genesis'),
     @('super nintendo|\bsnes\b|super famicom|\bsfc\b','snes'), @('\bn64\b|nintendo 64','n64'),
-    @('game ?boy advance|\bgba\b','gba'), @('game ?boy colou?r|\bgbc\b','gbc'), @('game ?boy|\bgb\b','gb'),
+    @('game ?boy advance|\bgba\b','gba'), @('game ?boy colou?r|\bgbc\b','gbc'), @('game ?boy|(?<!\d\s*)\bgb\b','gb'),
     @('nintendo ds|\bnds\b','nds'), @('\bnes\b|famicom|nintendo entertainment','nes'),
-    @('master ?system|mastersystem|\bsms\b','mastersystem'), @('game ?gear|gamegear','gamegear'),
+    @('master ?system|mastersystem|sega sms','mastersystem'), @('game ?gear|gamegear','gamegear'),
     @('arcade|\bmame\b|fbneo|final ?burn|neo ?geo','arcade')
   )
   foreach ($r in $rules) { if ($t -match $r[0]) { return $r[1] } }
@@ -158,15 +155,26 @@ function Get-RefFiles([IO.FileInfo]$Desc) {
     if ($ext -eq '.cue') { foreach ($l in (Get-Content -LiteralPath $Desc.FullName -ErrorAction Stop)) { if ($l -match '^\s*FILE\s+"?(.+?)"?\s+\S+\s*$') { $refs.Add((Join-Path $dir $Matches[1])) } } }
     elseif ($ext -eq '.gdi') { foreach ($l in (Get-Content -LiteralPath $Desc.FullName -ErrorAction Stop | Select-Object -Skip 1)) { if ($l -match '^\s*\d+\s+\d+\s+\d+\s+\d+\s+(?:"([^"]+)"|(\S+))') { $f = $Matches[1]; if (-not $f) { $f = $Matches[2] }; $refs.Add((Join-Path $dir $f)) } } }
     elseif ($ext -eq '.ccd') { foreach ($e in @('.img','.sub')) { $refs.Add((Join-Path $dir ($Desc.BaseName + $e))) } }
+    $refs.Add((Join-Path $dir ($Desc.BaseName + '.sbi')))
   } catch {}
   return @($refs | Where-Object { Test-Path -LiteralPath $_ })
+}
+
+# True only when both files exist and have identical content (size first, then SHA-1).
+function Test-SameFile([string]$A, [string]$B) {
+  if (-not (Test-Path -LiteralPath $A) -or -not (Test-Path -LiteralPath $B)) { return $false }
+  if ((Get-Item -LiteralPath $A).Length -ne (Get-Item -LiteralPath $B).Length) { return $false }
+  return ((Get-FileHash -LiteralPath $A -Algorithm SHA1).Hash -eq (Get-FileHash -LiteralPath $B -Algorithm SHA1).Hash)
 }
 
 function Move-RomFile([string]$Src, [string]$DestDir) {
   if (-not (Test-Path -LiteralPath $DestDir)) { New-Item -ItemType Directory -Path $DestDir -Force | Out-Null }
   $name = Split-Path -Leaf $Src; $dest = Join-Path $DestDir $name
   if (Test-Path -LiteralPath $dest) {
-    if ((Get-Item -LiteralPath $dest).Length -eq (Get-Item -LiteralPath $Src).Length) { Remove-Item -LiteralPath $Src -Force; return 'dup' }
+    if (Test-SameFile $dest $Src) { Remove-Item -LiteralPath $Src -Force; return 'dup' }
+    # also compare with earlier same-name copies: "Name (2).ext", "Name (3).ext", ...
+    $base = [IO.Path]::GetFileNameWithoutExtension($name); $ext = [IO.Path]::GetExtension($name)
+    for ($i = 2; Test-Path -LiteralPath ($alt = Join-Path $DestDir ('{0} ({1}){2}' -f $base, $i, $ext)); $i++) { if (Test-SameFile $alt $Src) { Remove-Item -LiteralPath $Src -Force; return 'dup' } }
     $dest = Get-UniquePath $dest
   }
   [IO.File]::Move($Src, $dest); return 'ok'
@@ -197,6 +205,16 @@ function Get-DiscMagicSystem([IO.FileInfo]$F) {
   } catch {}
   return $null
 }
+
+# "Epic Saga (USA) (Disc 2)" -> "Epic Saga (USA)"; also handles [Disc 2], (Disk 2 of 3), (CD2)
+$script:DiscTagRx = '\s*[\(\[]\s*(?:disc|disk|cd)\s*([0-9]+|[a-d])(?:\s*of\s*\d+)?\s*[\)\]]'
+function Get-DiscTitle([string]$Name) { return ([regex]::Replace($Name, $script:DiscTagRx, '', 'IgnoreCase')).Trim() }
+function Get-DiscNumber([string]$Name) {
+  $m = [regex]::Match($Name, $script:DiscTagRx, 'IgnoreCase'); if (-not $m.Success) { return $null }
+  $v = $m.Groups[1].Value; $n = 0; if ([int]::TryParse($v, [ref]$n)) { return $n }; return ([int][char]$v.ToLower() - 96)
+}
+# Systems whose emulators (and the RetroArch playlist) accept .m3u disc lists
+function Test-M3uSystem([string]$Sys) { return ($script:PlaylistMap.Contains($Sys) -and ($script:PlaylistMap[$Sys][3] -contains '.m3u')) }
 
 function Get-FileSystem([IO.FileInfo]$F, [string]$StageDir, [string]$ArchSys, [string]$NameHint) {
   $ext = $F.Extension.ToLower()
@@ -230,19 +248,59 @@ function Import-StagedFolder([string]$StageDir, [string]$GameName, [string]$Name
   foreach ($f in $files) { $map[$f.FullName] = Get-FileSystem $f $StageDir $archSys $NameHint }
   $moved = @{}
   $descs = @($files | Where-Object { (@('.gdi','.cue','.ccd') -contains $_.Extension.ToLower()) -and $map[$_.FullName] -and ($script:DiscSystems -contains $map[$_.FullName]) })
-  foreach ($d in $descs) {
-    if ($moved.ContainsKey($d.FullName)) { continue }
-    $sys = $map[$d.FullName]
+  # Group descriptors that are discs of one game (same folder, same title once "(Disc N)" is removed).
+  $groups = [ordered]@{}
+  foreach ($d in $descs) { $k = $d.DirectoryName + '|' + $map[$d.FullName] + '|' + (Get-DiscTitle $d.BaseName); if (-not $groups.Contains($k)) { $groups[$k] = New-Object System.Collections.Generic.List[object] }; $groups[$k].Add($d) }
+  foreach ($k in $groups.Keys) {
+    $grp = @($groups[$k] | Sort-Object { Get-DiscNumber $_.BaseName }, Name); $d = $grp[0]; $sys = $map[$d.FullName]
+    $multi = ($grp.Count -gt 1) -and (Test-M3uSystem $sys)
     $sameDir = @($descs | Where-Object { $_.DirectoryName -eq $d.DirectoryName })
     $atRoot = ($d.DirectoryName.TrimEnd('\','/') -eq $StageDir.TrimEnd('\','/'))
-    if ($sameDir.Count -eq 1 -and -not $atRoot) { $name = Split-Path -Leaf $d.DirectoryName } elseif ($sameDir.Count -eq 1 -and $GameName) { $name = $GameName } else { $name = $d.BaseName }
-    $name = ($name -replace '[<>:"/\\|?*]', '_').Trim()
-    $members = @($d.FullName) + @(Get-RefFiles $d)
-    $target = Join-Path (Join-Path $script:RomRoot $sys) $name
-    $existing = Join-Path $target $d.Name
-    if ((Test-Path -LiteralPath $existing) -and ((Get-Item -LiteralPath $existing).Length -eq $d.Length)) { $dups++; foreach ($m in $members) { $moved[$m] = 1 }; continue }
-    if (Test-Path -LiteralPath $target) { $target = Get-UniquePath $target }
+    if ($multi) { $title = Get-DiscTitle $d.BaseName; $ext = '.m3u' }
+    elseif ($d.Extension.ToLower() -eq '.gdi') {
+      # .gdi files are often just "disc.gdi": name the game after its folder / archive instead
+      if ($sameDir.Count -eq 1 -and -not $atRoot) { $title = Split-Path -Leaf $d.DirectoryName } elseif ($sameDir.Count -eq 1 -and $GameName) { $title = $GameName } else { $title = $d.BaseName }
+      $ext = '.gdi'
+    } else { $title = $d.BaseName; $ext = $d.Extension.ToLower() }
+    $title = ($title -replace '[<>:"/\\|?*]', '_').Trim()
+    $members = New-Object System.Collections.Generic.List[string]
+    foreach ($g in $grp) { $members.Add($g.FullName); foreach ($rf in @(Get-RefFiles $g)) { $members.Add($rf) } }
+    $sysDir = Join-Path $script:RomRoot $sys
+    $target = Join-Path $sysDir ($title + $ext)
+    $launch = $title + $ext; if (-not $multi -and $ext -ne '.gdi') { $launch = $d.Name }
+    if (Test-Path -LiteralPath $target) {
+      $same = $true; foreach ($g in $grp) { if (-not (Test-SameFile (Join-Path $target $(if ($ext -eq '.gdi' -and -not $multi) { $launch } else { $g.Name })) $g.FullName)) { $same = $false } }
+      if ($same) { $dups++; foreach ($m in $members) { $moved[$m] = 1; Remove-Item -LiteralPath $m -Force -ErrorAction SilentlyContinue }; continue }
+      $target = Get-UniquePath $target; $title = [IO.Path]::GetFileNameWithoutExtension($target)
+      if ($multi -or $ext -eq '.gdi') { $launch = $title + $ext }
+    }
     foreach ($m in $members) { if (-not $moved.ContainsKey($m) -and (Test-Path -LiteralPath $m)) { Move-RomFile $m $target | Out-Null; $moved[$m] = 1 } }
+    if ($ext -eq '.gdi' -and -not $multi -and $d.Name -ne $launch) { Rename-Item -LiteralPath (Join-Path $target $d.Name) -NewName $launch }
+    # ES-DE needs the folder to be named exactly like a file inside it; a .ccd game keeps its own name, so match the folder to it
+    if (-not $multi -and (Split-Path -Leaf $target) -ne $launch) { $nt = Join-Path $sysDir $launch; if (-not (Test-Path -LiteralPath $nt)) { Rename-Item -LiteralPath $target -NewName $launch } }
+    if ($multi) { [IO.File]::WriteAllLines((Join-Path $target $launch), [string[]]@($grp | ForEach-Object { $_.Name }), (New-Object System.Text.UTF8Encoding($false))) }
+    $result[$sys] = 1 + [int]$result[$sys]
+  }
+  # Multi-disc single-file images (Game (Disc 1).chd, (Disc 2).chd ...) -> <Title>.m3u\ folder with a generated .m3u
+  $imgGroups = [ordered]@{}
+  foreach ($f in $files) {
+    if ($moved.ContainsKey($f.FullName)) { continue }
+    $sys = $map[$f.FullName]; $ext = $f.Extension.ToLower()
+    if (-not $sys -or -not (Test-M3uSystem $sys) -or @('.chd','.cdi','.pbp','.iso','.cso') -notcontains $ext) { continue }
+    if ($null -eq (Get-DiscNumber $f.BaseName)) { continue }
+    $k = $sys + '|' + $f.DirectoryName + '|' + (Get-DiscTitle $f.BaseName); if (-not $imgGroups.Contains($k)) { $imgGroups[$k] = New-Object System.Collections.Generic.List[object] }; $imgGroups[$k].Add($f)
+  }
+  foreach ($k in $imgGroups.Keys) {
+    $grp = @($imgGroups[$k] | Sort-Object { Get-DiscNumber $_.BaseName }, Name); if ($grp.Count -lt 2) { continue }
+    $sys = $map[$grp[0].FullName]; $title = ((Get-DiscTitle $grp[0].BaseName) -replace '[<>:"/\\|?*]', '_').Trim()
+    $target = Join-Path (Join-Path $script:RomRoot $sys) ($title + '.m3u')
+    if (Test-Path -LiteralPath $target) {
+      $same = $true; foreach ($g in $grp) { if (-not (Test-SameFile (Join-Path $target $g.Name) $g.FullName)) { $same = $false } }
+      if ($same) { $dups++; foreach ($g in $grp) { $moved[$g.FullName] = 1; Remove-Item -LiteralPath $g.FullName -Force -ErrorAction SilentlyContinue }; continue }
+      $target = Get-UniquePath $target; $title = [IO.Path]::GetFileNameWithoutExtension($target)
+    }
+    foreach ($g in $grp) { Move-RomFile $g.FullName $target | Out-Null; $moved[$g.FullName] = 1 }
+    [IO.File]::WriteAllLines((Join-Path $target ($title + '.m3u')), [string[]]@($grp | ForEach-Object { $_.Name }), (New-Object System.Text.UTF8Encoding($false)))
     $result[$sys] = 1 + [int]$result[$sys]
   }
   foreach ($f in $files) {
@@ -269,12 +327,17 @@ function Import-RomItem([string]$Path, [switch]$MoveOriginal, [string]$ForceSyst
   if (-not $isArchive -and -not $script:UniqueExt.ContainsKey($ext) -and -not $script:AmbigExt.ContainsKey($ext)) { return $null }
   if (-not (Test-FileReady $item.FullName)) { Write-EmuLog "  skip (still downloading / in use): $($item.Name)"; return @{ Pending = $item.Name } }
   $hint = Get-NameHint ($item.BaseName + ' ' + $ExtraHint)
-  if ($RequireRomContent -and $isArchive -and -not $hint -and -not $ForceSystem) {
-    $looks = $false
+  if ($RequireRomContent -and $isArchive -and -not $ForceSystem) {
+    # Used when sweeping folders like Downloads: only take archives that clearly hold games.
+    # A ROM-only extension counts (not .md, which is also Markdown); disc images / inner archives count only with a console name in the archive name.
+    $names = @()
     try {
-      if ($ext -eq '.zip') { $za = [IO.Compression.ZipFile]::OpenRead($item.FullName); $looks = [bool]($za.Entries | Where-Object { $script:UniqueExt.ContainsKey([IO.Path]::GetExtension($_.Name).ToLower()) } | Select-Object -First 1); $za.Dispose() }
-      else { $7z = Get-SevenZip; if ($7z) { $lst = & $7z l -ba "$($item.FullName)" 2>$null; $looks = [bool]($lst | Where-Object { $script:UniqueExt.ContainsKey([IO.Path]::GetExtension(($_ -replace '\s+$','')).ToLower()) } | Select-Object -First 1) } }
+      if ($ext -eq '.zip') { $za = [IO.Compression.ZipFile]::OpenRead($item.FullName); try { $names = @($za.Entries | ForEach-Object { $_.Name }) } finally { $za.Dispose() } }
+      else { $7z = Get-SevenZip; if ($7z) { $names = @(& $7z l -ba -slt "$($item.FullName)" 2>$null | Where-Object { $_ -like 'Path = *' } | ForEach-Object { Split-Path -Leaf ($_.Substring(7)) }) } }
     } catch {}
+    $exts = @($names | ForEach-Object { [IO.Path]::GetExtension($_).ToLower() })
+    $looks = [bool]($exts | Where-Object { $_ -ne '.md' -and $script:UniqueExt.ContainsKey($_) } | Select-Object -First 1)
+    if (-not $looks -and $hint) { $looks = [bool]($exts | Where-Object { $script:AmbigExt.ContainsKey($_) -or $script:ArchiveExt -contains $_ } | Select-Object -First 1) }
     if (-not $looks) { Write-EmuLog "  skip (no ROMs detected inside): $($item.Name)"; return $null }
   }
   Write-EmuLog ("Importing {0} ({1:N0} MB)..." -f $item.Name, ($item.Length / 1MB))
@@ -305,8 +368,13 @@ function Get-SystemGames([string]$Sys) {
   if (-not (Test-Path -LiteralPath $dir)) { return @() }
   if ($script:PlaylistMap.Contains($Sys)) { $exts = $script:PlaylistMap[$Sys][3] } elseif ($script:CountExt.ContainsKey($Sys)) { $exts = $script:CountExt[$Sys] } else { return @() }
   $all = @(Get-ChildItem -LiteralPath $dir -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $exts -contains $_.Extension.ToLower() })
-  $descDirs = @{}; foreach ($f in $all) { if (@('.cue','.gdi','.ccd','.m3u') -contains $f.Extension.ToLower()) { $descDirs[$f.DirectoryName] = 1 } }
-  return @($all | Where-Object { -not (($_.Extension.ToLower() -eq '.bin') -and $descDirs.ContainsKey($_.DirectoryName)) })
+  $descDirs = @{}; $inM3u = @{}
+  foreach ($f in $all) {
+    $e = $f.Extension.ToLower()
+    if (@('.cue','.gdi','.ccd','.m3u') -contains $e) { $descDirs[$f.DirectoryName] = 1 }
+    if ($e -eq '.m3u') { try { foreach ($l in [IO.File]::ReadAllLines($f.FullName)) { $l = $l.Trim(); if ($l -and -not $l.StartsWith('#')) { $p = $l; if (-not [IO.Path]::IsPathRooted($p)) { $p = Join-Path $f.DirectoryName $p }; $inM3u[[IO.Path]::GetFullPath($p).ToLower()] = 1 } } } catch {} }
+  }
+  return @($all | Where-Object { -not (($_.Extension.ToLower() -eq '.bin') -and $descDirs.ContainsKey($_.DirectoryName)) -and -not $inM3u.ContainsKey($_.FullName.ToLower()) })
 }
 
 function Get-LibraryCounts {
@@ -332,7 +400,8 @@ function Update-RetroArchPlaylists {
     $items = New-Object System.Collections.Generic.List[string]
     foreach ($g in $games) {
       $label = [IO.Path]::GetFileNameWithoutExtension($g.Name)
-      if ($g.DirectoryName.TrimEnd('\') -ne $sysDir -and $descCount[$g.DirectoryName] -eq 1) { $label = Split-Path -Leaf $g.DirectoryName }
+      $leaf = Split-Path -Leaf $g.DirectoryName
+      if ($g.DirectoryName.TrimEnd('\') -ne $sysDir -and $descCount[$g.DirectoryName] -eq 1 -and $leaf -ne $g.Name) { $label = $leaf }
       $items.Add(('    {{"path": {0}, "label": {1}, "core_path": {2}, "core_name": {3}, "crc32": "DETECT", "db_name": {4}}}' -f (ConvertTo-JsonString $g.FullName), (ConvertTo-JsonString $label), (ConvertTo-JsonString $core), (ConvertTo-JsonString $m[2]), (ConvertTo-JsonString $db)))
     }
     $json = '{' + $LF + '  "version": "1.5",' + $LF + ('  "default_core_path": {0},' -f (ConvertTo-JsonString $core)) + $LF + ('  "default_core_name": {0},' -f (ConvertTo-JsonString $m[2])) + $LF + '  "label_display_mode": 0,' + $LF + '  "right_thumbnail_mode": 0,' + $LF + '  "left_thumbnail_mode": 0,' + $LF + '  "sort_mode": 0,' + $LF + '  "items": [' + $LF + ($items -join (',' + $LF)) + $LF + '  ]' + $LF + '}' + $LF
@@ -358,4 +427,39 @@ function Invoke-RomImport([string[]]$Paths, [switch]$MoveOriginals, [switch]$Req
   }
   $pls = Update-RetroArchPlaylists
   return @{ Counts = $tot; Total = $n; Pending = $pending; Playlists = $pls; Unsorted = $unsorted; UnsortedNames = $unsortedNames; UnsortedDirs = $unsortedDirs }
+}
+
+# One-time tidy-up for libraries imported by older versions: per-game disc folders become ES-DE
+# "directories interpreted as files" (shown as one entry each), multi-disc folders get an .m3u.
+# Only folders with no subfolders and exactly one game are touched; every change is logged.
+function Update-DiscLayout {
+  foreach ($sys in @('dreamcast','psx','saturn','segacd')) {
+    $sd = Join-Path $script:RomRoot $sys; if (-not (Test-Path -LiteralPath $sd)) { continue }
+    $flat = Join-Path $sd 'flatten.txt'
+    if ((Test-Path -LiteralPath $flat) -and ((Get-Content -LiteralPath $flat -Raw) -like 'ES-DE flatten marker*')) { Remove-Item -LiteralPath $flat -Force; Write-EmuLog "  ${sys}: removed old flatten.txt" }
+    foreach ($dir in @(Get-ChildItem -LiteralPath $sd -Directory -ErrorAction SilentlyContinue)) {
+      if ($dir.Name.StartsWith('_') -or (@('.cue','.gdi','.ccd','.m3u','.chd','.cdi','.pbp') -contains [IO.Path]::GetExtension($dir.Name).ToLower())) { continue }
+      if (@(Get-ChildItem -LiteralPath $dir.FullName -Directory -ErrorAction SilentlyContinue).Count) { continue }
+      $fs = @(Get-ChildItem -LiteralPath $dir.FullName -File -ErrorAction SilentlyContinue)
+      $m3u = @($fs | Where-Object { $_.Extension.ToLower() -eq '.m3u' })
+      $desc = @($fs | Where-Object { @('.cue','.gdi','.ccd') -contains $_.Extension.ToLower() })
+      if ($desc.Count -eq 0) { $desc = @($fs | Where-Object { @('.chd','.cdi','.pbp') -contains $_.Extension.ToLower() }) }
+      $newName = $null
+      if ($m3u.Count -eq 1) { $newName = $m3u[0].Name }
+      elseif ($desc.Count -eq 1) {
+        $newName = $desc[0].Name
+        if ($desc[0].Extension.ToLower() -eq '.gdi' -and $desc[0].BaseName -ne $dir.Name) { $newName = $dir.Name + '.gdi'; if (-not (Test-Path -LiteralPath (Join-Path $dir.FullName $newName))) { Rename-Item -LiteralPath $desc[0].FullName -NewName $newName } else { $newName = $desc[0].Name } }
+      } elseif ($desc.Count -gt 1 -and $m3u.Count -eq 0) {
+        $titles = @($desc | ForEach-Object { Get-DiscTitle $_.BaseName } | Select-Object -Unique)
+        if ($titles.Count -eq 1 -and @($desc | Where-Object { $null -eq (Get-DiscNumber $_.BaseName) }).Count -eq 0) {
+          $newName = (($titles[0] -replace '[<>:"/\\|?*]', '_').Trim()) + '.m3u'
+          [IO.File]::WriteAllLines((Join-Path $dir.FullName $newName), [string[]]@($desc | Sort-Object { Get-DiscNumber $_.BaseName } | ForEach-Object { $_.Name }), (New-Object System.Text.UTF8Encoding($false)))
+        }
+      }
+      if (-not $newName -or $newName -eq $dir.Name) { continue }
+      if (Test-Path -LiteralPath (Join-Path $sd $newName)) { Write-EmuLog "  ${sys}: kept '$($dir.Name)' (a '$newName' already exists)"; continue }
+      Rename-Item -LiteralPath $dir.FullName -NewName $newName
+      Write-EmuLog "  ${sys}: '$($dir.Name)' -> '$newName'"
+    }
+  }
 }

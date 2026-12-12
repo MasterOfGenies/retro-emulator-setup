@@ -113,7 +113,7 @@ Set-CfgKeys (Join-Path $RA 'retroarch.cfg') @{
   'rgui_browser_directory'=$script:RomRoot; 'playlist_directory'=(Join-Path $RA 'playlists');
   'libretro_directory'=$coreDir; 'libretro_info_path'=(Join-Path $RA 'info'); 'joypad_autoconfig_dir'=(Join-Path $RA 'autoconfig');
   'assets_directory'=(Join-Path $RA 'assets'); 'system_directory'=(Join-Path $RA 'system'); 'thumbnails_directory'=(Join-Path $RA 'thumbnails');
-  'input_menu_toggle_gamepad_combo'='2'; 'input_quit_gamepad_combo'='4'; 'quit_on_close_content'='1'; 'menu_swap_ok_cancel_buttons'='false';
+  'input_menu_toggle_gamepad_combo'='2'; 'input_quit_gamepad_combo'='3'; 'quit_on_close_content'='1'; 'menu_swap_ok_cancel_buttons'='false';
   'pause_nonactive'='false'; 'config_save_on_exit'='true'; 'network_cmd_enable'='false'
 }
 
@@ -132,7 +132,7 @@ if (Test-Path $dolExe) {
   $cfgDir = Join-Path $DolDir 'User\Config'; if (-not (Test-Path $cfgDir)) { New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null }
   $ini = Join-Path $cfgDir 'Dolphin.ini'
   if (-not (Test-Path $ini)) {
-    $txt = '[General]' + $LF + 'ISOPaths = 2' + $LF + ('ISOPath0 = ' + (Join-Path $script:RomRoot 'gc')) + $LF + ('ISOPath1 = ' + (Join-Path $script:RomRoot 'wii')) + $LF + 'RecursiveISOPaths = True' + $LF + '[Interface]' + $LF + 'ConfirmStop = False' + $LF + 'UsePanicHandlers = False' + $LF + '[Display]' + $LF + 'Fullscreen = True' + $LF + 'RenderToMain = False' + $LF + '[Core]' + $LF + 'SIDevice0 = 6' + $LF
+    $txt = '[General]' + $LF + 'ISOPaths = 2' + $LF + ('ISOPath0 = ' + (Join-Path $script:RomRoot 'gc')) + $LF + ('ISOPath1 = ' + (Join-Path $script:RomRoot 'wii')) + $LF + 'RecursiveISOPaths = True' + $LF + '[Interface]' + $LF + 'ConfirmStop = False' + $LF + 'UsePanicHandlers = False' + $LF + '[Display]' + $LF + 'Fullscreen = True' + $LF + 'RenderToMain = False' + $LF + '[Core]' + $LF + 'GFXBackend = Vulkan' + $LF + 'SIDevice0 = 6' + $LF
     [IO.File]::WriteAllText($ini, $txt)
   }
   $pad = Join-Path $cfgDir 'GCPadNew.ini'
@@ -229,7 +229,9 @@ foreach ($s in $script:Systems) {
     $script:LogSink = $quiet
   }
 }
-# d) Downloads + drop folder: newly finished ROM archives
+# d) disc games imported by older versions: one ES-DE entry per game, .m3u for multi-disc, no flatten.txt
+Update-DiscLayout
+# e) Downloads + drop folder: newly finished ROM archives (Downloads: only archives that clearly contain games)
 Step 'Checking Downloads and _drop_here for new ROM archives'
 $dl = Join-Path $env:USERPROFILE 'Downloads'
 $pendingDl = @()

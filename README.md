@@ -21,7 +21,6 @@ configs/
       es_systems.xml           Default emulators: standalone Dolphin (GC/Wii), standalone PCSX2 (PS2),
                                SwanStation (PS1), FinalBurn Neo (Arcade)
       es_find_rules.xml        Tells ES-DE where RetroArch, Dolphin and PCSX2 live
-    dreamcast-flatten.txt      Rename to flatten.txt and put in ROMs\dreamcast so per-game folders show as one list
   retroarch/
     retroarch.cfg              Vulkan, fullscreen, controller exit combo, quit back to ES-DE
     config/<Core>/<Core>.opt   Per-core options (Flycast, Mupen64Plus-Next, SwanStation,
@@ -71,7 +70,6 @@ Emulator\
    | `scripts\*` | `Emulator\Scripts\` |
    | `configs/es-de/es_settings.xml` | `Emulator\ES-DE\ES-DE\settings\` |
    | `configs/es-de/custom_systems/*` | `Emulator\ES-DE\ES-DE\custom_systems\` |
-   | `configs/es-de/dreamcast-flatten.txt` | `Emulator\ROMs\dreamcast\flatten.txt` |
    | `configs/retroarch/retroarch.cfg` | `Emulator\RetroArch\` |
    | `configs/retroarch/config/*` | `Emulator\RetroArch\config\` |
    | `configs/dolphin/*` | `Emulator\Dolphin\User\Config\` |
@@ -106,7 +104,7 @@ RetroArch runs with the Vulkan video driver in fullscreen.
 
 ## Controllers
 
-Xbox / PlayStation / 8BitDo / generic pads are auto-configured. In RetroArch, **L1 + R1 + Start + Select** exits the game (`input_quit_gamepad_combo = 4`) and `quit_on_close_content` returns straight to ES-DE. Dolphin and PCSX2 have pre-mapped SDL gamepad profiles; if Dolphin lists your pad under its model name, pick it once in Dolphin's controller settings.
+Xbox / PlayStation / 8BitDo / generic pads are auto-configured. In RetroArch, **L1 + R1 + Start + Select** exits the game (`input_quit_gamepad_combo = 3`; press it twice, `quit_press_twice` is on) and `quit_on_close_content` returns straight to ES-DE. Dolphin and PCSX2 have pre-mapped SDL gamepad profiles; if Dolphin lists your pad under its model name, pick it once in Dolphin's controller settings.
 
 ## NVIDIA Shield
 
