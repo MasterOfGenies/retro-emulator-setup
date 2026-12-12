@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<!-- Custom find rules: point ES-DE at this folder's RetroArch and Dolphin -->
+<ruleList>
+    <emulator name="RETROARCH">
+        <rule type="staticpath">
+            <entry>C:\Users\YOUR_USERNAME\Desktop\Emulator\RetroArch\retroarch.exe</entry>
+        </rule>
+    </emulator>
+    <emulator name="DOLPHIN">
+        <rule type="staticpath">
+            <entry>C:\Users\YOUR_USERNAME\Desktop\Emulator\Dolphin\Dolphin.exe</entry>
+        </rule>
+    </emulator>
+    <emulator name="PCSX2">
+        <rule type="staticpath">
+            <entry>C:\Users\YOUR_USERNAME\Desktop\Emulator\PCSX2\pcsx2-qt.exe</entry>
+        </rule>
+    </emulator>
+</ruleList>

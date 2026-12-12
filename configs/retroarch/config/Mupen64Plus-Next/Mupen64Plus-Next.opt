@@ -1,0 +1,4 @@
+mupen64plus-43screensize = "1920x1440"
+mupen64plus-169screensize = "2560x1440"
+mupen64plus-MultiSampling = "4"
+mupen64plus-BilinearMode = "3point"

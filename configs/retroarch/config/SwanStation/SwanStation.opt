@@ -1,0 +1,4 @@
+swanstation_GPU_ResolutionScale = "8"
+swanstation_GPU_MSAA = "4"
+swanstation_GPU_PGXPEnable = "true"
+swanstation_GPU_TrueColor = "true"
